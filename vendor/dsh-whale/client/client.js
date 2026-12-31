@@ -32531,10 +32531,35 @@ function GlobalBotsSettings({ closeSettings }) {
   }, []);
   const voiceEnabled = Boolean(voiceState?.enabled);
   const voiceUnavailable = voiceState?.reason === "voice_unavailable" || voiceState?.state === "unavailable";
+  const requestMicrophoneAccess = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return zh ? "\u6B64\u5E94\u7528\u73AF\u5883\u65E0\u6CD5\u8BBF\u95EE\u9EA6\u514B\u98CE\u3002" : "Microphone access is unavailable in this app environment.";
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+      return null;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "NotAllowedError") {
+        return zh ? "\u9EA6\u514B\u98CE\u6743\u9650\u88AB\u62D2\u7EDD\uFF0C\u8BF7\u5728\u7CFB\u7EDF\u8BBE\u7F6E\u4E2D\u5141\u8BB8\u6B64\u5E94\u7528\u8BBF\u95EE\u9EA6\u514B\u98CE\u3002" : "Microphone access was denied. Allow microphone access for this app in system settings.";
+      }
+      if (err instanceof DOMException && err.name === "NotFoundError") {
+        return zh ? "\u672A\u627E\u5230\u9EA6\u514B\u98CE\u3002" : "No microphone was found.";
+      }
+      return err instanceof Error ? err.message : String(err);
+    }
+  };
   const handleToggleVoice = async () => {
     if (voiceBusy) return;
     setVoiceBusy(true);
     try {
+      if (!voiceEnabled) {
+        const microphoneError = await requestMicrophoneAccess();
+        if (microphoneError) {
+          botsStore.pushToast({ message: microphoneError, tone: "info" });
+          return;
+        }
+      }
       const next = await botsStore.toggleVoice(!voiceEnabled);
       if (next.ok === false || next.reason === "voice_unavailable") {
         botsStore.pushToast({
