@@ -11,15 +11,20 @@ const { systemNotificationsAllowed } = require('./system-notifications');
 function fixture(primaryContents = {}, install = installMediaPermissions) {
   let checkHandler;
   let requestHandler;
+  const mediaRequests = [];
+  const systemPreferences = {
+    getMediaAccessStatus: () => 'granted',
+    askForMediaAccess: async (mediaType) => {
+      mediaRequests.push(mediaType);
+      return true;
+    },
+  };
   const ses = {
     setPermissionCheckHandler(fn) { checkHandler = fn; },
     setPermissionRequestHandler(fn) { requestHandler = fn; },
   };
-  install(ses, () => primaryContents, {
-    getMediaAccessStatus: () => 'granted',
-    askForMediaAccess: async () => true,
-  });
-  return { checkHandler, requestHandler };
+  install(ses, () => primaryContents, systemPreferences);
+  return { checkHandler, requestHandler, mediaRequests };
 }
 
 test('isHarnessOrigin accepts loopback http(s) only', () => {
@@ -46,6 +51,63 @@ test('media audio from the primary main frame is allowed; other media denied', a
   grant = await new Promise(resolve => requestHandler(primary, 'media', resolve,
     { isMainFrame: true, requestingUrl: 'http://127.0.0.1:3080', mediaTypes: ['audio', 'video'] }));
   assert.equal(grant, false);
+});
+
+test('macOS permission request asks for microphone only after an authorized audio request', async () => {
+  const permissionModule = { exports: {} };
+  const mediaRequests = [];
+  const darwinPreferences = {
+    getMediaAccessStatus: () => 'not-determined',
+    askForMediaAccess: async (kind) => { mediaRequests.push(kind); return true; },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'media-permissions.js'), 'utf8'), {
+    module: permissionModule, process: { platform: 'darwin' }, URL,
+    require: () => ({ systemNotificationsAllowed: () => true }),
+  });
+  const primary = {};
+  let requestHandler;
+  permissionModule.exports.installMediaPermissions({
+    setPermissionCheckHandler() {},
+    setPermissionRequestHandler(fn) { requestHandler = fn; },
+  }, () => primary, darwinPreferences);
+  const request = (contents, details) => new Promise((resolve) => {
+    requestHandler(contents, 'media', resolve, details);
+  });
+  const allowedDetails = {
+    isMainFrame: true,
+    requestingUrl: 'http://127.0.0.1:3080',
+    mediaTypes: ['audio'],
+  };
+
+  assert.equal(await request(primary, allowedDetails), true);
+  assert.deepEqual(mediaRequests, ['microphone']);
+  assert.equal(await request({}, allowedDetails), false);
+  assert.equal(await request(primary, { ...allowedDetails, mediaTypes: ['audio', 'video'] }), false);
+  assert.deepEqual(mediaRequests, ['microphone'], 'unauthorized requests never reach the OS prompt');
+});
+
+test('macOS microphone denial is returned to the requesting media call', async () => {
+  const permissionModule = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'media-permissions.js'), 'utf8'), {
+    module: permissionModule, process: { platform: 'darwin' }, URL,
+    require: () => ({ systemNotificationsAllowed: () => true }),
+  });
+  let requestHandler;
+  const primary = {};
+  permissionModule.exports.installMediaPermissions({
+    setPermissionCheckHandler() {},
+    setPermissionRequestHandler(fn) { requestHandler = fn; },
+  }, () => primary, {
+    getMediaAccessStatus: () => 'denied',
+    askForMediaAccess: async () => false,
+  });
+
+  const result = await new Promise((resolve) => requestHandler(primary, 'media', resolve, {
+    isMainFrame: true,
+    requestingUrl: 'http://localhost:3080',
+    mediaTypes: ['audio'],
+  }));
+  assert.equal(result, false);
 });
 
 test('clipboard read and write stay inside the primary harness main frame', async () => {

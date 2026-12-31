@@ -33,10 +33,36 @@ export function GlobalBotsSettings({ closeSettings }: GlobalBotsSettingsProps) {
   const voiceEnabled = Boolean(voiceState?.enabled);
   const voiceUnavailable = voiceState?.reason === 'voice_unavailable' || voiceState?.state === 'unavailable';
 
+  const requestMicrophoneAccess = async (): Promise<string | null> => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return zh ? '此应用环境无法访问麦克风。' : 'Microphone access is unavailable in this app environment.';
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+      return null;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        return zh ? '麦克风权限被拒绝，请在系统设置中允许此应用访问麦克风。' : 'Microphone access was denied. Allow microphone access for this app in system settings.';
+      }
+      if (err instanceof DOMException && err.name === 'NotFoundError') {
+        return zh ? '未找到麦克风。' : 'No microphone was found.';
+      }
+      return err instanceof Error ? err.message : String(err);
+    }
+  };
+
   const handleToggleVoice = async () => {
     if (voiceBusy) return;
     setVoiceBusy(true);
     try {
+      if (!voiceEnabled) {
+        const microphoneError = await requestMicrophoneAccess();
+        if (microphoneError) {
+          botsStore.pushToast({ message: microphoneError, tone: 'info' });
+          return;
+        }
+      }
       const next = await botsStore.toggleVoice(!voiceEnabled);
       if (next.ok === false || next.reason === 'voice_unavailable') {
         botsStore.pushToast({
